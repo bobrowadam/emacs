@@ -239,8 +239,10 @@
                             (edges (window-inside-pixel-edges window))
                             (y1 (+ (nth 1 edges)
                                    (cdr (posn-x-y (posn-at-point start window)))))
+                            ;; Exclude the final newline's extra spacing.
                             (y2 (+ (nth 1 edges)
-                                   (cdr (posn-x-y (posn-at-point end window)))))
+                                   (cdr (posn-x-y (posn-at-point (- end 2) window)))
+                                   (window-font-height window)))
                             (state (gpu--decoration-state
                                     (gpu--decoration-id handle) frame)))
                        (should (equal (car state)
@@ -265,6 +267,54 @@
               (set-marker start nil)
               (set-marker end nil))))
       (gpu-decoration-delete handle)
+      (when (frame-live-p frame) (delete-frame frame t))
+      (kill-buffer buffer))))
+
+(ert-deftest gpu-decoration-native-anchor-newline-endpoints ()
+  "A trailing newline must not change the last included text row's bounds."
+  (skip-unless (and (eq window-system 'ns) (gpu-backend-p)
+                    (fboundp 'gpu--decoration-anchor)))
+  (require 'gpu)
+  (let ((frame (make-frame '((visibility . nil) (width . 42) (height . 20)
+                             (no-accept-focus . t) (no-focus-on-map . t)
+                             (z-group . below) (tool-bar-lines . 0))))
+        (buffer (generate-new-buffer " *gpu-newline-anchor*"))
+        before after)
+    (unwind-protect
+        (with-selected-frame frame
+          (gpu-enable-for-frame frame)
+          (set-window-buffer (selected-window) buffer)
+          (with-current-buffer buffer
+            (setq-local mode-line-format nil line-spacing 0)
+            (setq before (gpu-decoration-create '(:rect (0 0 1 1)))
+                  after (gpu-decoration-create '(:rect (0 0 1 1))))
+            (make-frame-visible frame)
+            (lower-frame frame)
+            (dolist (text (list "alpha" (make-string 120 ?x)))
+              (dolist (case '((nil 0) (nil 21) (t 0) (t 21)))
+                (erase-buffer)
+                (insert text)
+                (let ((hidden (car case)) (spacing (cadr case)) (end (point)))
+                  (insert (propertize "\n" 'invisible hidden 'line-spacing spacing)
+                          (propertize "\n" 'line-spacing spacing)
+                          "Following activity\n")
+                  (goto-char (point-min))
+                  (set-window-start (selected-window) (point-min))
+                  (gpu-decoration-anchor before (selected-window) 1 end)
+                  (gpu-decoration-anchor after (selected-window) 1 (1+ end))
+                  (redisplay t)
+                  (ert-info ((format "hidden=%s spacing=%s length=%s"
+                                     hidden spacing (length text)))
+                    (let ((bounds (car (gpu--decoration-state
+                                        (gpu--decoration-id before) frame)))
+                          (other (car (gpu--decoration-state
+                                       (gpu--decoration-id after) frame))))
+                      (should (>= (nth 3 bounds) (window-font-height)))
+                      (when (> (length text) 42)
+                        (should (>= (nth 3 bounds) (* 2 (window-font-height)))))
+                      (should (equal bounds other)))))))))
+      (gpu-decoration-delete before)
+      (gpu-decoration-delete after)
       (when (frame-live-p frame) (delete-frame frame t))
       (kill-buffer buffer))))
 

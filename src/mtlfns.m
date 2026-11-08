@@ -1281,9 +1281,9 @@ static double
 mtl_anchor_y (struct window *w, ptrdiff_t pos, bool bottom, int top, int height)
 {
   struct buffer *b = XBUFFER (w->contents);
-  bool newline = (bottom && pos > BUF_BEGV (b)
-                  && BUF_FETCH_BYTE (b, buf_charpos_to_bytepos (b, pos - 1)) == '\n');
-  ptrdiff_t lookup = bottom && !newline && pos > BUF_BEGV (b) ? pos - 1 : pos;
+  /* END is exclusive.  Even a newline can share the preceding text's
+     display row when it is invisible, so measure the last included row.  */
+  ptrdiff_t lookup = bottom && pos > BUF_BEGV (b) ? pos - 1 : pos;
   struct glyph_matrix *matrix = w->current_matrix;
   struct glyph_row *row = row_containing_pos
     (w, lookup, MATRIX_FIRST_TEXT_ROW (matrix),
@@ -1291,7 +1291,7 @@ mtl_anchor_y (struct window *w, ptrdiff_t pos, bool bottom, int top, int height)
   if (!row)
     return lookup < marker_position (w->start) ? top - height : top + 2 * height;
   int y = WINDOW_TO_FRAME_PIXEL_Y (w, row->y);
-  return bottom && !newline ? y + row->height - row->extra_line_spacing : y;
+  return bottom ? y + row->height - row->extra_line_spacing : y;
 }
 
 void
