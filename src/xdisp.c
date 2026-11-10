@@ -6917,6 +6917,14 @@ struct overlay_entry
 static enum prop_handled
 handle_overlay_change (struct it *it)
 {
+  /* Leave overlay strings at the end of the text to
+     next_element_from_buffer.  Loading them here, as happens when
+     invisible text ends there, puts IT inside the strings before it
+     has reached the end position, so move_it_to would stop only
+     after them.  vertical-motion and recenter would then misplace
+     the end of the buffer by the strings' height.  */
+  if (!STRINGP (it->string) && IT_CHARPOS (*it) >= it->end_charpos)
+    return HANDLED_NORMALLY;
   if (!STRINGP (it->string) && get_overlay_strings (it, 0))
     return HANDLED_RECOMPUTE_PROPS;
   else
@@ -7220,6 +7228,16 @@ get_overlay_strings_1 (struct it *it, ptrdiff_t charpos, bool compute_stop_p)
      indicate a position in the first overlay string.  */
   it->current.overlay_string_index = 0;
   load_overlay_strings (it, charpos);
+
+  /* Record that the strings at the end of the text were loaded, as
+     next_element_from_buffer does, so that copies of IT made while
+     it delivers them don't deliver them again at the end.  This
+     happens when handle_invisible_prop loads them after skipping
+     invisible text that ends there.  */
+  if (it->n_overlay_strings
+      && !STRINGP (it->string)
+      && IT_CHARPOS (*it) >= it->end_charpos)
+    it->overlay_strings_at_end_processed_p = true;
 
   /* If we found overlay strings, set up IT to deliver display
      elements from the first one.  Otherwise set up IT to deliver
