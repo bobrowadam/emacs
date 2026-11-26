@@ -1306,11 +1306,27 @@ gfx_draw_window_cursor (struct window *w,
         draw_phys_cursor_glyph (w, row, DRAW_CURSOR);
         break;
       case HOLLOW_BOX_CURSOR:
-        /* Outline only: four 1px edges.  */
-        gfx_drv->fill_rect (f, fx, fy, cwidth, 1, cc);
-        gfx_drv->fill_rect (f, fx, fy + h - 1, cwidth, 1, cc);
-        gfx_drv->fill_rect (f, fx, fy, 1, h, cc);
-        gfx_drv->fill_rect (f, fx + cwidth - 1, fy, 1, h, cc);
+        {
+          /* Outline only: four 1px edges, kept inside the row's visible
+             text area like ns_draw_window_cursor.  On a tall row, such
+             as an image taller than the window, the box would otherwise
+             paint past the window into the mode line and below.  */
+          int ax, ay, aw;
+          window_box (w, TEXT_AREA, &ax, &ay, &aw, 0);
+          int ry = max (WINDOW_TO_FRAME_PIXEL_Y (w, max (0, row->y)), ay);
+          int x0 = max (fx, ax), x1 = min (fx + cwidth, ax + aw);
+          int y0 = max (fy, ry), y1 = min (fy + h, ry + row->visible_height);
+          if (x1 <= x0 || y1 <= y0)
+            break;
+          if (fy >= y0)
+            gfx_drv->fill_rect (f, x0, fy, x1 - x0, 1, cc);
+          if (fy + h <= y1)
+            gfx_drv->fill_rect (f, x0, fy + h - 1, x1 - x0, 1, cc);
+          if (fx >= x0)
+            gfx_drv->fill_rect (f, fx, y0, 1, y1 - y0, cc);
+          if (fx + cwidth <= x1)
+            gfx_drv->fill_rect (f, fx + cwidth - 1, y0, 1, y1 - y0, cc);
+        }
         break;
       case HBAR_CURSOR:
       case BAR_CURSOR:
