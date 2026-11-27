@@ -25139,7 +25139,8 @@ push_prefix_prop (struct it *it, Lisp_Object prop, int from_buffer)
   eassert (it->method == GET_FROM_BUFFER
 	   || it->method == GET_FROM_DISPLAY_VECTOR
 	   || it->method == GET_FROM_STRING
-	   || it->method == GET_FROM_IMAGE);
+	   || it->method == GET_FROM_IMAGE
+	   || it->method == GET_FROM_STRETCH);
 
   /* We want the string to inherit the paragraph direction of the parent
      object, so we need to calculate that if not yet done.  */
@@ -25254,6 +25255,16 @@ get_line_prefix_it_property (struct it *it, Lisp_Object prop,
   Lisp_Object prefix = get_it_property (it, prop);
 
   *from_buffer = BUFFERP (it->object);
+
+  /* For a stretch glyph replacing buffer text, IT->OBJECT is the
+     space specification, not the buffer that carries the prefix.  */
+  if (it->method == GET_FROM_STRETCH && it->from_disp_prop_p
+      && !it->string_from_prefix_prop_p && !STRINGP (it->string))
+    {
+      *from_buffer = true;
+      return Fget_char_property (make_fixnum (IT_CHARPOS (*it)), prop,
+				 it->window);
+    }
 
   /* If we are looking at a display or overlay string, check also the
      underlying buffer text.  */
