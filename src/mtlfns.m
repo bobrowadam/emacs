@@ -1291,7 +1291,13 @@ mtl_anchor_y (struct window *w, ptrdiff_t pos, bool bottom, int top, int height)
   if (!row)
     return lookup < marker_position (w->start) ? top - height : top + 2 * height;
   int y = WINDOW_TO_FRAME_PIXEL_Y (w, row->y);
-  return bottom ? y + row->height - row->extra_line_spacing : y;
+  if (!bottom)
+    return y;
+  /* Spacing added to a newline's descent can already fit inside a taller
+     glyph's descent.  Exclude only spacing below the row's physical bottom.  */
+  int content_bottom = row->ascent + row->phys_height - row->phys_ascent;
+  return y + max (row->height - row->extra_line_spacing,
+                  min (content_bottom, row->height));
 }
 
 void

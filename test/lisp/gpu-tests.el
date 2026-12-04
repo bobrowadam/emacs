@@ -352,6 +352,51 @@
       (when (frame-live-p frame) (delete-frame frame t))
       (kill-buffer buffer))))
 
+(ert-deftest gpu-decoration-native-anchor-keeps-tall-image-inside ()
+  "Exclude trailing newline spacing without cutting into an inline image."
+  (skip-unless (and (eq window-system 'ns) (gpu-backend-p)
+                    (fboundp 'gpu--decoration-anchor)
+                    (image-type-available-p 'svg)))
+  (require 'gpu)
+  (let ((frame (make-frame '((visibility . nil) (width . 50) (height . 20)
+                             (no-accept-focus . t) (no-focus-on-map . t)
+                             (z-group . below) (tool-bar-lines . 0))))
+        (buffer (generate-new-buffer " *gpu-image-anchor*"))
+        handle)
+    (unwind-protect
+        (with-selected-frame frame
+          (gpu-enable-for-frame frame)
+          (set-window-buffer (selected-window) buffer)
+          (with-current-buffer buffer
+            (setq-local mode-line-format nil line-spacing 0)
+            (let* ((image (create-image
+                           "<svg xmlns='http://www.w3.org/2000/svg' width='80' height='120'><rect width='80' height='120' fill='red'/></svg>"
+                           'svg t :ascent 'center))
+                   (start (point))
+                   end baseline)
+              (insert-image image)
+              (setq end (point))
+              (insert "\nFollowing prompt\n")
+              (goto-char start)
+              (setq handle (gpu-decoration-create '(:rect (0 0 1 1))))
+              (gpu-decoration-anchor handle (selected-window) start end)
+              (make-frame-visible frame)
+              (lower-frame frame)
+              (dolist (spacing '(0 21 100))
+                (put-text-property end (1+ end) 'line-spacing spacing)
+                (force-window-update (selected-window))
+                (redisplay t)
+                (let* ((bounds (car (gpu--decoration-state
+                                     (gpu--decoration-id handle) frame)))
+                       (bottom (+ (nth 1 bounds) (nth 3 bounds))))
+                  (if baseline
+                      (should (= bottom baseline))
+                    (should (>= (nth 3 bounds) (cdr (image-size image t frame))))
+                    (setq baseline bottom)))))))
+      (gpu-decoration-delete handle)
+      (when (frame-live-p frame) (delete-frame frame t))
+      (kill-buffer buffer))))
+
 (ert-deftest gpu-decoration-native-retained-tracks ()
   "Updates preserve other tracks and invalid input cannot replace accepted state."
   (skip-unless (and (eq window-system 'ns) (gpu-backend-p)
