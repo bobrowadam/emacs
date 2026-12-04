@@ -225,7 +225,7 @@ typedef struct {
   NSRect rect, clip;
   MtlDecorationShape shape;
   unsigned long fill, stroke;
-  BOOL hasFill, hasStroke;
+  BOOL hasFill, hasStroke, anchorHidden;
   float radius, strokeWidth, opacity, startAngle, sweepAngle;
   EMACS_INT z;
 } MtlDecoration;

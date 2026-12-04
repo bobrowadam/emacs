@@ -1817,7 +1817,7 @@ mtl_decoration_sample (MtlDecorationRecord *record, CFTimeInterval now, BOOL ret
     {
       MtlDecorationRecord record;
       [self getDecoration:key.unsignedLongLongValue record:&record];
-      if (!NSIntersectsRect (record.value.clip, bounds)) continue;
+      if (record.value.anchorHidden || !NSIntersectsRect (record.value.clip, bounds)) continue;
       if (!record.value.hasFill && !record.value.hasStroke) continue;
       BOOL canShow = record.value.opacity > 0 || (record.opacity.active
         && (record.opacity.from[0] > 0 || record.opacity.to[0] > 0));
@@ -1875,6 +1875,7 @@ mtl_decoration_sample (MtlDecorationRecord *record, CFTimeInterval now, BOOL ret
     {
       MtlDecorationRecord record;
       [[self.decorationRecords objectForKey:key] getValue:&record];
+      if (record.value.anchorHidden) continue;
       NSRect clip = NSIntersectionRect (record.value.clip, bounds);
       if (NSIsEmptyRect (clip)) continue;
       BOOL visible = self.emacsFrame && FRAME_VISIBLE_P (self.emacsFrame);
@@ -3283,6 +3284,7 @@ mtl_decoration_keyframes_apply (CALayer *layer, NSDictionary *spec, CGAffineTran
   clip.contentsScale = scale;
   content.contentsScale = scale;
   clip.zPosition = (CGFloat) v.z;
+  clip.hidden = v.anchorHidden;
   clip.frame = NSRectToCGRect (v.clip);
   content.opacity = record.opacity.active && !record.opacity.repeat
     ? record.opacity.to[0] : v.opacity;

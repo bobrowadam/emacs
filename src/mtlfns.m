@@ -1208,6 +1208,7 @@ CANCEL is a bitmask: 1 cancels geometry animation, 2 cancels opacity animation,
   if (!fd || ![fd getDecoration:XFIXNUM (id) record:&record]) return Qnil;
   NSDictionary *extras = mtl_decoration_extras (properties, mtl_decoration_frame (frame));
   if (mtl_decoration_needs_layers (value, extras) && !fd.decorationLayer) return Qnil;
+  value.anchorHidden = record.value.anchorHidden;
   [fd setDecorationExtras:extras identifier:XFIXNUM (id)];
   return [fd setDecoration:value identifier:XFIXNUM (id) cancel:XFIXNUM (cancel)] ? Qt : Qnil;
 }
@@ -1265,20 +1266,25 @@ This is an internal primitive for `gpu-decoration-anchor'.  */)
   ASET (data, 4, pad);
   Lisp_Object anchors = get_frame_param (f, Qgpu__decoration_anchors);
   Lisp_Object entry = Fassq (id, anchors);
+  fd.awaitingRedisplay = YES;
   if (NILP (entry))
-    store_frame_param (f, Qgpu__decoration_anchors,
-                       Fcons (Fcons (id, data), anchors));
+    {
+      store_frame_param (f, Qgpu__decoration_anchors,
+                         Fcons (Fcons (id, data), anchors));
+      record.value.anchorHidden = YES;
+      [fd setDecoration:record.value identifier:XFIXNUM (id) cancel:0];
+    }
   else
     Fsetcdr (entry, data);
-  fd.awaitingRedisplay = YES;
   if (!redisplaying_p) fset_redisplay (f);
   return Qt;
 }
 
 /* Measure only rows that actually made it into the current matrix.  Bounds
    beyond the viewport stay beyond it, rather than inventing clipped edges.  */
-static double
-mtl_anchor_y (struct window *w, ptrdiff_t pos, bool bottom, int top, int height)
+static bool
+mtl_anchor_y (struct window *w, ptrdiff_t pos, bool bottom,
+              int top, int height, double *result)
 {
   struct buffer *b = XBUFFER (w->contents);
   /* END is exclusive.  Even a newline can share the preceding text's
@@ -1289,15 +1295,27 @@ mtl_anchor_y (struct window *w, ptrdiff_t pos, bool bottom, int top, int height)
     (w, lookup, MATRIX_FIRST_TEXT_ROW (matrix),
      matrix->rows + matrix->nrows - 1, -height);
   if (!row)
-    return lookup < marker_position (w->start) ? top - height : top + 2 * height;
+    {
+      if (lookup < marker_position (w->start))
+        *result = top - height;
+      else if (lookup >= BUF_Z (b) - w->window_end_pos)
+        *result = top + 2 * height;
+      else
+        return false;
+      return true;
+    }
   int y = WINDOW_TO_FRAME_PIXEL_Y (w, row->y);
   if (!bottom)
-    return y;
+    {
+      *result = y;
+      return true;
+    }
   /* Spacing added to a newline's descent can already fit inside a taller
      glyph's descent.  Exclude only spacing below the row's physical bottom.  */
   int content_bottom = row->ascent + row->phys_height - row->phys_ascent;
-  return y + max (row->height - row->extra_line_spacing,
-                  min (content_bottom, row->height));
+  *result = y + max (row->height - row->extra_line_spacing,
+                     min (content_bottom, row->height));
+  return true;
 }
 
 void
@@ -1321,14 +1339,29 @@ mtl_commit_decoration_anchors (struct frame *f)
           continue;
         }
       struct window *w = XWINDOW (window);
-      if (!w->current_matrix || w->current_matrix->nrows < 2
-          || ![fd getDecoration:XFIXNUM (id) record:&record])
+      if (![fd getDecoration:XFIXNUM (id) record:&record])
         continue;
+      struct buffer *b = XBUFFER (buffer);
+      ptrdiff_t from = marker_position (start), to = marker_position (end);
       int left, top, width, height;
       window_box (w, TEXT_AREA, &left, &top, &width, &height);
-      double y1 = mtl_anchor_y (w, marker_position (start), false, top, height);
-      double y2 = mtl_anchor_y (w, marker_position (end), true, top, height);
+      double y1, y2;
       MtlDecoration value = record.value;
+      if (!w->current_matrix || w->current_matrix->nrows < 2
+          || !w->window_end_valid || width <= 0 || height <= 0
+          || from < BUF_BEGV (b) || from >= to || to > BUF_ZV (b)
+          || !mtl_anchor_y (w, from, false, top, height, &y1)
+          || !mtl_anchor_y (w, to, true, top, height, &y2)
+          || y2 <= y1 || y2 <= top || y1 >= top + height)
+        {
+          if (!value.anchorHidden)
+            {
+              value.anchorHidden = YES;
+              [fd setDecoration:value identifier:XFIXNUM (id) cancel:0];
+            }
+          continue;
+        }
+      value.anchorHidden = NO;
       value.rect = NSMakeRect (left - XFLOAT_DATA (AREF (pad, 0)),
                                y1 - XFLOAT_DATA (AREF (pad, 1)),
                                MAX (1, width + XFLOAT_DATA (AREF (pad, 0))
@@ -1336,7 +1369,8 @@ mtl_commit_decoration_anchors (struct frame *f)
                                MAX (1, y2 - y1 + XFLOAT_DATA (AREF (pad, 1))
                                               + XFLOAT_DATA (AREF (pad, 3))));
       value.clip = NSMakeRect (left, top, width, height);
-      if (!NSEqualRects (value.rect, record.value.rect)
+      if (record.value.anchorHidden
+          || !NSEqualRects (value.rect, record.value.rect)
           || !NSEqualRects (value.clip, record.value.clip))
         [fd setDecoration:value identifier:XFIXNUM (id) cancel:1];
     }
@@ -1572,6 +1606,7 @@ snapshot.  Hidden objects use elapsed time when next presented.  */)
 
 DEFUN ("gpu--decoration-state", Fmtl_decoration_state, Smtl_decoration_state, 1, 2, 0,
        doc: /* Return sampled native geometry, opacity and animation flags for ID.
+Geometry is nil while an anchor has no visible committed range.
 Return nil for a missing decoration.
 On Core Animation frames, retire completed tracks.  On Metal-only frames,
 completed tracks remain active until their terminal values are rendered.  */)
@@ -1581,9 +1616,10 @@ completed tracks remain active until their terminal values are rendered.  */)
   MtlFrameData *fd = mtl_border_frame_data (frame);
   MtlDecorationRecord r;
   if (!fd || ![fd getDecoration:XFIXNUM (id) record:&r]) return Qnil;
-  return list4 (list4 (make_float (r.value.rect.origin.x), make_float (r.value.rect.origin.y),
-                       make_float (r.value.rect.size.width), make_float (r.value.rect.size.height)),
-                make_float (r.value.opacity), r.geometry.active ? Qt : Qnil,
+  Lisp_Object rect = r.value.anchorHidden ? Qnil
+    : list4 (make_float (r.value.rect.origin.x), make_float (r.value.rect.origin.y),
+             make_float (r.value.rect.size.width), make_float (r.value.rect.size.height));
+  return list4 (rect, make_float (r.value.opacity), r.geometry.active ? Qt : Qnil,
                 r.opacity.active ? Qt : Qnil);
 }
 
