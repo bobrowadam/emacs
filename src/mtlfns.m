@@ -1532,7 +1532,8 @@ DEFUN ("gpu-decoration-capabilities", Fmtl_decoration_capabilities,
 The value is a plist.  :shapes lists the shapes and :animate the properties
 `gpu-decoration-animate' accepts.  :keyframes and :layers are t when Core
 Animation draws the frame's decorations, which adds images, paths, text,
-paint and transform properties, and `gpu-decoration-keyframes'.  */)
+paint and transform properties, and `gpu-decoration-keyframes'.
+:text-anchor is t when an anchored text decoration uses displayed glyphs.  */)
   (Lisp_Object frame)
 {
   MtlFrameData *fd = mtl_border_frame_data (frame);
@@ -1552,7 +1553,8 @@ paint and transform properties, and `gpu-decoration-keyframes'.  */)
     }
   return list (intern (":shapes"), shapes, intern (":animate"), animate,
                intern (":keyframes"), layers ? Qt : Qnil,
-               intern (":layers"), layers ? Qt : Qnil);
+               intern (":layers"), layers ? Qt : Qnil,
+               intern (":text-anchor"), layers ? Qt : Qnil);
 }
 
 DEFUN ("gpu--decoration-animate", Fmtl_decoration_animate, Smtl_decoration_animate, 4, 7, 0,
