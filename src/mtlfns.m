@@ -1352,7 +1352,11 @@ mtl_commit_decoration_anchors (struct frame *f)
           || from < BUF_BEGV (b) || from >= to || to > BUF_ZV (b)
           || !mtl_anchor_y (w, from, false, top, height, &y1)
           || !mtl_anchor_y (w, to, true, top, height, &y2)
-          || y2 <= y1 || y2 <= top || y1 >= top + height)
+          || y2 <= y1 || y2 <= top || y1 >= top + height
+          || (value.shape == MTL_DECORATION_TEXT && fd.decorationLayer
+              && ![fd resolveTextMask:XFIXNUM (id) window:w start:from end:to
+                                 clip:NSMakeRect (left, top, width, height)
+                                 rect:&value.rect]))
         {
           if (!value.anchorHidden)
             {
@@ -1362,12 +1366,13 @@ mtl_commit_decoration_anchors (struct frame *f)
           continue;
         }
       value.anchorHidden = NO;
-      value.rect = NSMakeRect (left - XFLOAT_DATA (AREF (pad, 0)),
-                               y1 - XFLOAT_DATA (AREF (pad, 1)),
-                               MAX (1, width + XFLOAT_DATA (AREF (pad, 0))
-                                             + XFLOAT_DATA (AREF (pad, 2))),
-                               MAX (1, y2 - y1 + XFLOAT_DATA (AREF (pad, 1))
-                                              + XFLOAT_DATA (AREF (pad, 3))));
+      if (value.shape != MTL_DECORATION_TEXT || !fd.decorationLayer)
+        value.rect = NSMakeRect (left - XFLOAT_DATA (AREF (pad, 0)),
+                                 y1 - XFLOAT_DATA (AREF (pad, 1)),
+                                 MAX (1, width + XFLOAT_DATA (AREF (pad, 0))
+                                               + XFLOAT_DATA (AREF (pad, 2))),
+                                 MAX (1, y2 - y1 + XFLOAT_DATA (AREF (pad, 1))
+                                                + XFLOAT_DATA (AREF (pad, 3))));
       value.clip = NSMakeRect (left, top, width, height);
       if (record.value.anchorHidden
           || !NSEqualRects (value.rect, record.value.rect)

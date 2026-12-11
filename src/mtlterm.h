@@ -307,6 +307,10 @@ typedef struct {
 @property (nonatomic, strong) NSMutableDictionary *decorationLayers;
 /* A text decoration's label, font, size and sweep period, by identifier.  */
 @property (nonatomic, strong) NSMutableDictionary *decorationTexts;
+@property (nonatomic, strong) NSMutableDictionary *decorationGlyphMasks;
+- (BOOL)resolveTextMask:(unsigned long long)identifier window:(struct window *)w
+                 start:(ptrdiff_t)start end:(ptrdiff_t)end clip:(NSRect)clip
+                  rect:(NSRect *)rect;
 - (BOOL)setDecorationText:(NSDictionary *)text identifier:(unsigned long long)identifier;
 /* Properties beyond the native record (image, path, paint and transform), and
    keyframe animations by key path, by identifier.  Core Animation only.  */

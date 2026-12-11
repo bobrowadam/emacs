@@ -1683,6 +1683,7 @@ mtl_decoration_sample (MtlDecorationRecord *record, CFTimeInterval now, BOOL ret
   self.decorationLayer = nil;
   self.decorationLayers = nil;
   self.decorationTexts = nil;
+  self.decorationGlyphMasks = nil;
   self.decorationExtras = nil;
   self.decorationKeyframes = nil;
 
@@ -1760,6 +1761,7 @@ mtl_decoration_sample (MtlDecorationRecord *record, CFTimeInterval now, BOOL ret
   if (![self.decorationRecords objectForKey:@(identifier)]) return NO;
   [self.decorationRecords removeObjectForKey:@(identifier)];
   [self.decorationTexts removeObjectForKey:@(identifier)];
+  [self.decorationGlyphMasks removeObjectForKey:@(identifier)];
   [self.decorationExtras removeObjectForKey:@(identifier)];
   [self.decorationKeyframes removeObjectForKey:@(identifier)];
   [self syncDecorationLayer:identifier];
@@ -3034,6 +3036,77 @@ mtl_decoration_keyframes_apply (CALayer *layer, NSDictionary *spec, CGAffineTran
   return content;
 }
 
+/* Use the ordinary glyphs from the final matrix for a text anchor.  The
+   mask is local to its row, so scrolling only moves the layer.  */
+- (BOOL)resolveTextMask:(unsigned long long)identifier window:(struct window *)w
+                 start:(ptrdiff_t)start end:(ptrdiff_t)end clip:(NSRect)clip
+                  rect:(NSRect *)rect
+{
+  struct glyph_matrix *matrix = w->current_matrix;
+  struct glyph_row *row = row_containing_pos (w, start,
+    MATRIX_FIRST_TEXT_ROW (matrix), matrix->rows + matrix->nrows - 1,
+    -clip.size.height);
+  if (!row || row->height <= 0) return NO;
+
+  NSMutableArray *glyphs = [NSMutableArray array];
+  int x = row->x, origin = 0, matched = 0;
+  struct glyph *g = row->glyphs[TEXT_AREA];
+  for (int i = 0; i < row->used[TEXT_AREA]; i++, x += g->pixel_width, g++)
+    {
+      if (!EQ (g->object, w->contents) || g->charpos < start || g->charpos >= end)
+        continue;
+      /* This path handles ordinary label text, not shaped compositions,
+         images, tabs or inserted prefixes.  Never shimmer guessed glyphs. */
+      if (g->type != CHAR_GLYPH || g->charpos != start + matched)
+        return NO;
+      struct face *face = FACE_FROM_ID (WINDOW_XFRAME (w), g->face_id);
+      struct font *font = face ? face->font : NULL;
+      CTFontRef ct = font ? macfont_get_nsctfont (font) : NULL;
+      if (!ct || (CTFontGetSymbolicTraits (ct) & kCTFontTraitColorGlyphs))
+        return NO;
+      unsigned code = font->driver->encode_char (font, g->u.ch);
+      if (code == FONT_INVALID_CODE || !code) return NO;
+      if (matched++ == 0) origin = x;
+      [glyphs addObject:@[(__bridge id) ct, @(code), @(x - origin), @(g->voffset)]];
+      if (start + matched == end) break;
+    }
+  if (start + matched != end || !matched) return NO;
+
+  int width = x + g->pixel_width - origin;
+  if (width <= 0) return NO;
+  *rect = NSMakeRect (WINDOW_TEXT_TO_FRAME_PIXEL_X (w, origin),
+                     WINDOW_TO_FRAME_PIXEL_Y (w, row->y), width, row->height);
+  CGFloat scale = self.metalLayer.contentsScale;
+  NSArray *signature = @[glyphs, @(width), @(row->height), @(row->ascent), @(scale)];
+  NSNumber *key = @(identifier);
+  if ([self.decorationGlyphMasks[key][@"signature"] isEqual:signature]) return YES;
+
+  CGContextRef bitmap = CGBitmapContextCreate (NULL, ceil (width * scale),
+    ceil (row->height * scale), 8, 0, NULL, (CGBitmapInfo) kCGImageAlphaOnly);
+  if (!bitmap) return NO;
+  CGContextSetShouldAntialias (bitmap, true);
+  CGContextSetShouldSmoothFonts (bitmap, false);
+  for (NSArray *glyph in glyphs)
+    {
+      CTFontRef ct = (__bridge CTFontRef) glyph[0];
+      CTFontRef raster = scale == 1 ? (CTFontRef) CFRetain (ct)
+        : CTFontCreateCopyWithAttributes (ct, CTFontGetSize (ct) * scale, NULL, NULL);
+      CGGlyph code = [glyph[1] unsignedShortValue];
+      CGPoint point = CGPointMake ([glyph[2] intValue] * scale,
+                                  (row->height - row->ascent - [glyph[3] intValue]) * scale);
+      CTFontDrawGlyphs (raster, &code, &point, 1, bitmap);
+      CFRelease (raster);
+    }
+  CGImageRef image = CGBitmapContextCreateImage (bitmap);
+  CGContextRelease (bitmap);
+  if (!image) return NO;
+  if (!self.decorationGlyphMasks) self.decorationGlyphMasks = [NSMutableDictionary dictionary];
+  self.decorationGlyphMasks[key] = @{ @"signature": signature, @"image": (__bridge id) image };
+  CGImageRelease (image);
+  [self syncDecorationLayer:identifier];
+  return YES;
+}
+
 /* Show text decoration IDENTIFIER as a highlight band that sweeps through its
    label.  HOLDER covers the label and is masked by a text layer that draws
    the label in the same font, so only the letters show the band sliding
@@ -3043,10 +3116,15 @@ mtl_decoration_keyframes_apply (CALayer *layer, NSDictionary *spec, CGAffineTran
 {
   NSDictionary *text = [self.decorationTexts objectForKey:@(identifier)];
   MtlDecoration v = record->value;
-  if (![holder.mask isKindOfClass:[CATextLayer class]])
+  id image = self.decorationGlyphMasks[@(identifier)][@"image"];
+  Class maskClass = image ? [CALayer class] : [CATextLayer class];
+  if (!holder.mask || [holder.mask class] != maskClass)
     {
       holder.masksToBounds = YES;
-      holder.mask = [CATextLayer layer];
+      holder.mask = [maskClass layer];
+    }
+  if (!holder.sublayers.count)
+    {
       CAGradientLayer *band = [CAGradientLayer layer];
       band.startPoint = CGPointMake (0, 0.5);
       band.endPoint = CGPointMake (1, 0.5);
@@ -3056,38 +3134,49 @@ mtl_decoration_keyframes_apply (CALayer *layer, NSDictionary *spec, CGAffineTran
   CGFloat scale = self.metalLayer.contentsScale;
   band.contentsScale = scale;
 
-  NSString *string = text[@"text"] ?: @"";
-  CGFloat size = [text[@"size"] doubleValue];
   double advance = [text[@"advance"] doubleValue];
-  CTFontRef font = CTFontCreateWithName ((__bridge CFStringRef) (text[@"font"] ?: @"Menlo"),
-                                         size, NULL);
-  /* Emacs puts each character on its cell grid.  Kern the font's natural
-     advance to the cell width, or the mask drifts from the letters.  */
-  UniChar m_char = 'M';
-  CGGlyph m_glyph;
-  CGSize natural = CGSizeZero;
-  if (CTFontGetGlyphsForCharacters (font, &m_char, &m_glyph, 1))
-    CTFontGetAdvancesForGlyphs (font, kCTFontOrientationHorizontal, &m_glyph, &natural, 1);
-  NSDictionary *attributes = @{
-    (__bridge NSString *) kCTFontAttributeName: (__bridge id) font,
-    (__bridge NSString *) kCTKernAttributeName: @(advance > 0 ? advance - natural.width : 0),
-    (__bridge NSString *) kCTForegroundColorAttributeName:
-      (__bridge id) CGColorGetConstantColor (kCGColorBlack) };
-  CATextLayer *mask = (CATextLayer *) holder.mask;
-  /* CATextLayer adds the font's descent above its first baseline.  Emacs
-     starts at the ascent instead.  Move the mask up by that descent and
-     extend it so descenders are not clipped before masking the holder.  */
-  CGFloat descent = ceil (CTFontGetDescent (font));
-  mask.frame = CGRectMake (0, -descent, holder.bounds.size.width,
-                           holder.bounds.size.height + descent);
-  mask.contentsScale = scale;
-  mask.string = [[[NSAttributedString alloc] initWithString:string
-                                                 attributes:attributes] autorelease];
-  CFRelease (font);
+  CGFloat naturalWidth = 0;
+  if (image)
+    {
+      holder.mask.frame = holder.bounds;
+      holder.mask.contentsScale = scale;
+      holder.mask.contents = image;
+    }
+  else
+    {
+      NSString *string = text[@"text"] ?: @"";
+      CGFloat size = [text[@"size"] doubleValue];
+      CTFontRef font = CTFontCreateWithName ((__bridge CFStringRef) (text[@"font"] ?: @"Menlo"),
+                                             size, NULL);
+      /* Emacs puts each character on its cell grid.  Kern the font's natural
+         advance to the cell width, or the mask drifts from the letters.  */
+      UniChar m_char = 'M';
+      CGGlyph m_glyph;
+      CGSize natural = CGSizeZero;
+      if (CTFontGetGlyphsForCharacters (font, &m_char, &m_glyph, 1))
+        CTFontGetAdvancesForGlyphs (font, kCTFontOrientationHorizontal, &m_glyph, &natural, 1);
+      NSDictionary *attributes = @{
+        (__bridge NSString *) kCTFontAttributeName: (__bridge id) font,
+        (__bridge NSString *) kCTKernAttributeName: @(advance > 0 ? advance - natural.width : 0),
+        (__bridge NSString *) kCTForegroundColorAttributeName:
+          (__bridge id) CGColorGetConstantColor (kCGColorBlack) };
+      CATextLayer *mask = (CATextLayer *) holder.mask;
+      /* CATextLayer adds the font's descent above its first baseline.  Emacs
+         starts at the ascent instead.  Move the mask up by that descent and
+         extend it so descenders are not clipped before masking the holder.  */
+      CGFloat descent = ceil (CTFontGetDescent (font));
+      mask.frame = CGRectMake (0, -descent, holder.bounds.size.width,
+                               holder.bounds.size.height + descent);
+      mask.contentsScale = scale;
+      mask.string = [[[NSAttributedString alloc] initWithString:string
+                                                     attributes:attributes] autorelease];
+      CFRelease (font);
+      naturalWidth = natural.width;
+    }
 
   /* The band spans about ten cells and enters and leaves the label fully,
      like Mentat's own shimmer.  */
-  CGFloat width = 10 * (advance > 0 ? advance : natural.width);
+  CGFloat width = 10 * (advance > 0 ? advance : naturalWidth);
   CGColorRef highlight = mtl_decoration_color (v.fill);
   CGColorRef clear = CGColorCreateCopyWithAlpha (highlight, 0);
   band.colors = @[(__bridge id) clear, (__bridge id) highlight, (__bridge id) clear];
