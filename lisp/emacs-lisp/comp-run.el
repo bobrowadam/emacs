@@ -289,7 +289,13 @@ display a message."
                      source-file (comp-el-to-eln-filename source-file))))
          do (let* ((expr `((require 'comp)
                            (setq comp-async-compilation t
-                                 warning-fill-column most-positive-fixnum)
+                                 warning-fill-column most-positive-fixnum
+                                 ;; The parent kills workers with SIGHUP,
+                                 ;; which can land while libgccjit holds the
+                                 ;; malloc lock.  An orderly shutdown from the
+                                 ;; signal handler then frees memory and
+                                 ;; aborts, so just exit.
+                                 attempt-orderly-shutdown-on-fatal-signal nil)
                            ,(let ((set (list 'setq)))
                               (dolist (var '(comp-file-preloaded-p
                                              native-compile-target-directory
