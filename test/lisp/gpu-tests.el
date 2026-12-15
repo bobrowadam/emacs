@@ -255,7 +255,8 @@
                                    (gpu--decoration-id handle) frame))))
                   (goto-char end)
                   (insert "A streamed row long enough to wrap across the window edge.\n")
-                  ;; Pending text must not alter the previous committed geometry.
+                  ;; An echo-area update must not commit pending buffer edits.
+                  (message "Streaming row")
                   (should (equal before (car (gpu--decoration-state
                                               (gpu--decoration-id handle) frame))))
                   (check))
