@@ -1,0 +1,2 @@
+git diff --check HEAD
+if printf '%s\n' "$MENTAT_CHANGED_FILES" | grep -Eq '^src/(mtlterm|mtlfns)\.m$'; then gmake -C /tmp/bmacs-anchor-build/src mtlterm.o mtlfns.o; fi
