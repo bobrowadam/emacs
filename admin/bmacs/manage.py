@@ -20,7 +20,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 APP = Path.home() / "Applications/Bmacs.app"
 SUPPORT = Path.home() / "Library/Application Support"
-SOCKET = Path(tempfile.gettempdir()) / f"emacs{os.getuid()}/server"
+SOCKET = Path(tempfile.gettempdir()) / f"emacs{os.getuid()}/bmacs"
 IDENTITY = {
     "CFBundleName": "Bmacs",
     "CFBundleDisplayName": "Bmacs",
@@ -184,6 +184,27 @@ def graphical_checks(app, directory):
                     process.wait()
 
 
+def stale_native_code(build, native_lisp):
+    """Return (source, eln) pairs in NATIVE_LISP compiled from older sources."""
+    text = output(build / "src/emacs", "-Q", "--batch", "-l", HERE / "stale-eln.el",
+                  "-f", "bmacs-stale-eln", native_lisp)
+    return [tuple(line.split("\t")) for line in text.splitlines()]
+
+
+def refresh_native_code(build, log):
+    """Natively recompile changed sources an incremental build left stale.
+
+    The .el.elc rule only byte-compiles changed compile-first files, so
+    their .eln keeps the old code.  A bundle carrying it recompiles the
+    file at run time and deletes the stale .eln, breaking its signature."""
+    for source, _ in stale_native_code(build, build / "native-lisp"):
+        print(f"Refreshing native code for {source}", flush=True)
+        run("gmake", f"THEFILE={source}", f"{source}n", cwd=build / "lisp",
+            stdout=log, stderr=subprocess.STDOUT)
+    stale = stale_native_code(build, build / "native-lisp")
+    require(not stale, f"Native code is still stale: {stale}")
+
+
 def prepare(build, signing_identity="-", *, stream=False):
     build = build.expanduser().resolve()
     require(build != ROOT and ROOT not in build.parents,
@@ -212,11 +233,16 @@ def prepare(build, signing_identity="-", *, stream=False):
     with (directory / "build.log").open("w") as log:
         # Serial execution avoids racing temacs relinking against portable dumping.
         for target in ("all", "sanity-check", "install"):
+            if target == "install":
+                refresh_native_code(build, log)
             if stream:
                 print(f"BUILD: {target}", flush=True)
                 run_logged("gmake", "-j1", target, cwd=build, log=log)
             else:
                 run("gmake", "-j1", target, cwd=build, stdout=log, stderr=subprocess.STDOUT)
+    # Installation copies fresh .eln files but keeps stale ones from earlier builds.
+    for _, eln in stale_native_code(build, source_app / "Contents/Frameworks/native-lisp"):
+        Path(eln).unlink()
     print("BUILT: compilation, sanity check, and build-directory installation passed", flush=True)
     app = directory / "Bmacs.app"
     run("/usr/bin/ditto", source_app, app)
@@ -238,6 +264,8 @@ def prepare(build, signing_identity="-", *, stream=False):
         manifest["checks"][name] = results
         print(f"{name}: {results}", flush=True)
     manifest["checks"]["visible_rendering"] = "not checked; hidden-frame tests only"
+    # Checks run the signed app; catch any file they changed inside it.
+    run("/usr/bin/codesign", "--verify", "--deep", "--strict", app)
     manifest["sha256"] = hashes(app)
     (directory / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     print(f"STAGED: {directory}\nInstalled app unchanged. Visible rendering remains unchecked.")
@@ -246,10 +274,13 @@ def prepare(build, signing_identity="-", *, stream=False):
 
 
 def running_pids(app):
+    """Return PIDs of interactive Bmacs, ignoring batch helpers such as compilers."""
     executable = str(app / "Contents/MacOS/Emacs")
-    processes = output("/bin/ps", "-axo", "pid=,comm=")
+    processes = output("/bin/ps", "-axww", "-o", "pid=,args=")
     return [int(parts[0]) for line in processes.splitlines()
-            if len(parts := line.strip().split(None, 1)) == 2 and parts[1] == executable]
+            if len(parts := line.strip().split(None, 1)) == 2
+            and (parts[1] == executable or parts[1].startswith(executable + " "))
+            and not {"--batch", "-batch"} & set(parts[1].split())]
 
 
 def stop_installed_app(app, socket):

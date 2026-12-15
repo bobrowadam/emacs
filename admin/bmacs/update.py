@@ -68,7 +68,7 @@ def main():
     parser.add_argument("--signing-identity",
                         default=os.environ.get("BMACS_SIGNING_IDENTITY", "Bmacs Local Development"),
                         help="existing Keychain certificate name or SHA-1; never ad-hoc")
-    parser.add_argument("--socket", type=Path, default=manage.SOCKET.with_name("bmacs"),
+    parser.add_argument("--socket", type=Path, default=manage.SOCKET,
                         help="current Bmacs server socket (default: bmacs)")
     parser.add_argument("--native-compile", nargs="*", metavar="PACKAGE",
                         help="stream and wait for package native compilation after restart; "

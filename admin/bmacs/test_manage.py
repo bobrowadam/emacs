@@ -226,6 +226,7 @@ class PreparationSigningTests(unittest.TestCase):
              patch.object(manage, "run", side_effect=run) as commands, \
              patch.object(manage, "verify_bundle") as verify, \
              patch.object(manage, "graphical_checks", side_effect=graphical_checks), \
+             patch.object(manage, "stale_native_code", return_value=[]), \
              patch.object(manage, "stop_installed_app") as stop, \
              contextlib.redirect_stdout(io.StringIO()):
             manage.prepare(self.build, "Bmacs Local Development")
@@ -237,7 +238,10 @@ class PreparationSigningTests(unittest.TestCase):
         self.assertEqual(manifest["sha256"], manage.hashes(prepared / "Bmacs.app"))
         verify.assert_called_once_with(prepared / "Bmacs.app")
         signing, = [call for call in commands.call_args_list
-                    if call.args[0] == "/usr/bin/codesign"]
+                    if call.args[0] == "/usr/bin/codesign" and "--sign" in call.args]
+        self.assertEqual(commands.call_args_list[-1].args,
+                         ("/usr/bin/codesign", "--verify", "--deep", "--strict",
+                          prepared / "Bmacs.app"))
         self.assertEqual(signing.args[4], FINGERPRINT)
         self.assertEqual([call.args[1] for call in commands.call_args_list
                           if call.args[0] == "gmake"], ["-j1"] * 3)
@@ -288,6 +292,13 @@ class InstallationSafetyTests(unittest.TestCase):
             stop.assert_not_called()
             activate.assert_not_called()
         self.assertTrue((self.app / "original").exists())
+
+    def test_running_pids_ignores_batch_helpers_and_other_apps(self):
+        exe = "/Apps/Bmacs.app/Contents/MacOS/Emacs"
+        ps = (f"  10 {exe}\n  11 {exe} -no-comp-spawn -Q --batch -l job.el\n"
+              f"  12 {exe} --fg-daemon=x\n  13 {exe}-other\n  14 /bin/sh -c {exe}\n")
+        with patch.object(manage, "output", return_value=ps):
+            self.assertEqual(manage.running_pids(Path("/Apps/Bmacs.app")), [10, 12])
 
     def test_installer_inside_target_emacs_refuses_to_quit(self):
         with patch.object(manage, "running_pids", return_value=[99999]), \
