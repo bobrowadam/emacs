@@ -3059,7 +3059,7 @@ mtl_decoration_keyframes_apply (CALayer *layer, NSDictionary *spec, CGAffineTran
          images, tabs or inserted prefixes.  Never shimmer guessed glyphs. */
       if (g->type != CHAR_GLYPH || g->charpos != start + matched)
         return NO;
-      struct face *face = FACE_FROM_ID (WINDOW_XFRAME (w), g->face_id);
+      struct face *face = FACE_FROM_ID_OR_NULL (WINDOW_XFRAME (w), g->face_id);
       struct font *font = face ? face->font : NULL;
       CTFontRef ct = font ? macfont_get_nsctfont (font) : NULL;
       if (!ct || (CTFontGetSymbolicTraits (ct) & kCTFontTraitColorGlyphs))
@@ -4383,10 +4383,15 @@ mtl_drv_end_frame (struct frame *f, bool present_p)
 static void
 mtl_drv_frame_up_to_date (struct frame *f)
 {
+  /* Encoding anchor glyphs can unblock input.  Defer NS event processing
+     until presentation is complete: ns_read_socket drains the autorelease
+     pool holding the in-progress mask and can invalidate the matrix.  */
+  block_input ();
   MtlFrameData *fd = mtl_get_frame_data (f);
   mtl_commit_decoration_anchors (f);
   fd.awaitingRedisplay = NO;
   if (fd.needsPresent) [fd presentCoalesced];
+  unblock_input ();
 }
 
 static void

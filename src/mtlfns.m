@@ -1348,7 +1348,8 @@ mtl_commit_decoration_anchors (struct frame *f)
       double y1, y2;
       MtlDecoration value = record.value;
       if (!w->current_matrix || w->current_matrix->nrows < 2
-          || !w->window_end_valid || width <= 0 || height <= 0
+          || !w->window_end_valid || window_outdated (w)
+          || width <= 0 || height <= 0
           || from < BUF_BEGV (b) || from >= to || to > BUF_ZV (b)
           || !mtl_anchor_y (w, from, false, top, height, &y1)
           || !mtl_anchor_y (w, to, true, top, height, &y2)
