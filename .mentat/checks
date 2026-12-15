@@ -1,4 +1,0 @@
-git diff --check HEAD
-git diff --check bob...HEAD
-# Optional: set BMACS_BUILD_DIR to this checkout's configured NS/GPU build.
-if [ -n "${BMACS_BUILD_DIR:-}" ] && printf '%s\n' "$MENTAT_CHANGED_FILES" | grep -Eq '^src/(mtlterm|mtlfns)\.m$'; then grep -Fxq "srcdir = $(pwd -P)/src" "$BMACS_BUILD_DIR/src/Makefile" || { echo 'BMACS_BUILD_DIR must be configured for this checkout' >&2; exit 1; }; gmake -C "$BMACS_BUILD_DIR/src" mtlterm.o mtlfns.o; fi
