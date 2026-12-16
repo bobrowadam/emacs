@@ -465,6 +465,30 @@
       (when (frame-live-p frame) (delete-frame frame t))
       (kill-buffer buffer))))
 
+(ert-deftest gpu-decoration-native-image-reload ()
+  "Create and update an image decoration across cold image lookups."
+  (require 'gpu)
+  (skip-unless (and (eq window-system 'ns) (gpu-backend-p)
+                    (image-type-available-p 'svg)
+                    (plist-get (gpu-decoration-capabilities) :layers)))
+  (let ((image (create-image
+                "<svg xmlns='http://www.w3.org/2000/svg' width='60' height='18'>
+                   <text x='2' y='14'>15:53</text></svg>"
+                'svg t :scale 1))
+        handle)
+    (unwind-protect
+        (progn
+          (image-flush image)
+          (setq handle (gpu-decoration-create
+                        (list :shape 'image :image image :rect '(32 32 60 18)
+                              :clip '(0 0 100 100) :z 1)))
+          (should handle)
+          (image-flush image)
+          (should (gpu-decoration-update handle '(:opacity 0.5)))
+          (should (= 0.5 (nth 1 (gpu--decoration-state
+                                (gpu--decoration-id handle) (selected-frame))))))
+      (when handle (gpu-decoration-delete handle)))))
+
 (ert-deftest gpu-decoration-native-retained-tracks ()
   "Updates preserve other tracks and invalid input cannot replace accepted state."
   (skip-unless (and (eq window-system 'ns) (gpu-backend-p)

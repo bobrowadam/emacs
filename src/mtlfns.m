@@ -1004,7 +1004,9 @@ mtl_decoration_svg_path (Lisp_Object data)
 }
 
 /* Parse PLIST's properties beyond the native record for frame F.  Return
-   an autoreleased dictionary, empty when there are none.  */
+   an autoreleased dictionary, empty when there are none.  Callers must
+   block input until the frame retains it: lookup_image can unblock input
+   and let ns_read_socket_1 drain the outer autorelease pool.  */
 static NSDictionary *
 mtl_decoration_extras (Lisp_Object plist, struct frame *f)
 {
@@ -1183,13 +1185,20 @@ Validation precedes mutation even on unsupported frames.  */)
   MtlDecoration value = mtl_decoration_value (properties);
   MtlFrameData *fd = mtl_border_frame_data (frame);
   if (!fd) return Qnil;
+  Lisp_Object result = Qnil;
+  block_input ();
   NSDictionary *extras = mtl_decoration_extras (properties, mtl_decoration_frame (frame));
-  if (mtl_decoration_needs_layers (value, extras) && !fd.decorationLayer) return Qnil;
-  static EMACS_INT next = 0;
-  if (next == MOST_POSITIVE_FIXNUM) error ("Decoration IDs exhausted");
-  EMACS_INT id = ++next;
-  [fd setDecorationExtras:extras identifier:id];
-  return [fd setDecoration:value identifier:id cancel:7] ? make_fixnum (id) : Qnil;
+  if (!mtl_decoration_needs_layers (value, extras) || fd.decorationLayer)
+    {
+      static EMACS_INT next = 0;
+      if (next == MOST_POSITIVE_FIXNUM) error ("Decoration IDs exhausted");
+      EMACS_INT id = ++next;
+      [fd setDecorationExtras:extras identifier:id];
+      if ([fd setDecoration:value identifier:id cancel:7])
+        result = make_fixnum (id);
+    }
+  unblock_input ();
+  return result;
 }
 
 DEFUN ("gpu--decoration-set", Fmtl_decoration_set, Smtl_decoration_set, 3, 4, 0,
@@ -1206,11 +1215,18 @@ CANCEL is a bitmask: 1 cancels geometry animation, 2 cancels opacity animation,
   MtlFrameData *fd = mtl_border_frame_data (frame);
   MtlDecorationRecord record;
   if (!fd || ![fd getDecoration:XFIXNUM (id) record:&record]) return Qnil;
+  Lisp_Object result = Qnil;
+  block_input ();
   NSDictionary *extras = mtl_decoration_extras (properties, mtl_decoration_frame (frame));
-  if (mtl_decoration_needs_layers (value, extras) && !fd.decorationLayer) return Qnil;
-  value.anchorHidden = record.value.anchorHidden;
-  [fd setDecorationExtras:extras identifier:XFIXNUM (id)];
-  return [fd setDecoration:value identifier:XFIXNUM (id) cancel:XFIXNUM (cancel)] ? Qt : Qnil;
+  if (!mtl_decoration_needs_layers (value, extras) || fd.decorationLayer)
+    {
+      value.anchorHidden = record.value.anchorHidden;
+      [fd setDecorationExtras:extras identifier:XFIXNUM (id)];
+      if ([fd setDecoration:value identifier:XFIXNUM (id) cancel:XFIXNUM (cancel)])
+        result = Qt;
+    }
+  unblock_input ();
+  return result;
 }
 
 /* Anchor entries live in the frame's parameter alist, so their windows,
